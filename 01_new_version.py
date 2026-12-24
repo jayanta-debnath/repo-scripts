@@ -17,6 +17,22 @@ def create_or_switch_branch(newversion, oldversion):
     subprocess.check_output(["git", "checkout", "-b", newversion, oldversion])
     print(f"Created and switched to new branch: {newversion}")
 
+def get_submodules(rootdir):
+    """Return a list of submodule paths configured in .gitmodules."""
+    gitmodules = os.path.join(rootdir, ".gitmodules")
+    if not os.path.isfile(gitmodules):
+        return []
+    result = subprocess.run(
+        ["git", "config", "--file", gitmodules, "--get-regexp", r"^submodule\..*\.path$"],
+        cwd=rootdir,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return []
+    return [line.split(None, 1)[1] for line in result.stdout.strip().splitlines()]
+
 def get_value_from_file(filepath, search_string):
     ret = ""
     curdir = os.getcwd()
@@ -166,9 +182,24 @@ def main():
         print("Remote set for new branch")
     except subprocess.CalledProcessError:
         print("Failed to set remote for new branch")
+
+    # Set the remote for submodule branches and push
+    for rel_path in get_submodules(rootdir):
+        sub_path = os.path.join(rootdir, rel_path)
+        try:
+            sub_branch = subprocess.check_output(
+                ["git", "branch", "--show-current"], cwd=sub_path, text=True
+            ).strip()
+            if not sub_branch:
+                print(f"Skipping submodule '{rel_path}': detached HEAD")
+                continue
+            subprocess.check_output(["git", "push", "-u", "origin", sub_branch], cwd=sub_path)
+            print(f"Remote set for submodule '{rel_path}' branch '{sub_branch}'")
+        except subprocess.CalledProcessError:
+            print(f"Failed to set remote for submodule '{rel_path}'")
    
     print("all operations completed")
-    input("Log the Start Date and press Enter...")
+    input("Log the Start Date, recompute timetracker and press Enter...")
 
 
 if __name__ == "__main__":
