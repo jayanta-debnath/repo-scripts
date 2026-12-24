@@ -16,6 +16,41 @@ def create_or_switch_branch(newversion, oldversion):
     subprocess.check_output(["git", "checkout", "-b", newversion, oldversion])
     print(f"Created and switched to new branch: {newversion}")
 
+def get_submodules(rootdir):
+    """Return a list of submodule paths configured in .gitmodules."""
+    gitmodules = os.path.join(rootdir, ".gitmodules")
+    if not os.path.isfile(gitmodules):
+        return []
+    result = subprocess.run(
+        ["git", "config", "--file", gitmodules, "--get-regexp", r"^submodule\..*\.path$"],
+        cwd=rootdir,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return []
+    return [line.split(None, 1)[1] for line in result.stdout.strip().splitlines()]
+
+def checkout_submodules(rootdir, branch_name):
+    """Initialize all submodules and check out branch_name in each."""
+    submodules = get_submodules(rootdir)
+    if not submodules:
+        return
+    print(f"Checking out {len(submodules)} submodule(s) on branch: {branch_name}")
+    subprocess.check_call(["git", "submodule", "update", "--init"], cwd=rootdir)
+    for rel_path in submodules:
+        sub_path = os.path.join(rootdir, rel_path)
+        exists = subprocess.run(
+            ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+            cwd=sub_path,
+        ).returncode == 0
+        if exists:
+            subprocess.check_call(["git", "checkout", branch_name], cwd=sub_path)
+        else:
+            subprocess.check_call(["git", "checkout", "-b", branch_name], cwd=sub_path)
+        print(f"  Submodule '{rel_path}' -> branch '{branch_name}'")
+
 def get_value_from_file(filepath, search_string):
     ret = ""
     curdir = os.getcwd()
@@ -150,6 +185,8 @@ def main():
     # Checkout a new branch based on the latest branch
     try:
         create_or_switch_branch(newversion, oldversion)
+        app_name = os.path.basename(rootdir)
+        checkout_submodules(rootdir, f"{app_name}_{newversion}")
         project.set_version(rootdir, apps, newversion)
         # set_value_in_file('vkhpackages/lib/common/const.dart', "version", f"\"{newversion}\";")
     except subprocess.CalledProcessError:
