@@ -181,12 +181,13 @@ def main():
         oldversion = "main"
     
     newversion = f"{major}.{minor}.{bugfix}"
+    app_name = os.path.basename(rootdir)
+    branch_name = f"{app_name}_{newversion}"
 
     # Checkout a new branch based on the latest branch
     try:
-        create_or_switch_branch(newversion, oldversion)
-        app_name = os.path.basename(rootdir)
-        checkout_submodules(rootdir, f"{app_name}_{newversion}")
+        create_or_switch_branch(branch_name, oldversion)
+        checkout_submodules(rootdir, branch_name)
         project.set_version(rootdir, apps, newversion)
         # set_value_in_file('vkhpackages/lib/common/const.dart', "version", f"\"{newversion}\";")
     except subprocess.CalledProcessError:
@@ -199,7 +200,7 @@ def main():
 
     # Set the remote for the new branch and push
     try:
-        subprocess.check_output(["git", "push", "-u", "origin", newversion])
+        subprocess.check_output(["git", "push", "-u", "origin", branch_name])
         print("Remote set for new branch")
     except subprocess.CalledProcessError:
         print("Failed to set remote for new branch")
