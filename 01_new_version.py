@@ -3,9 +3,8 @@ import sys
 import subprocess
 import sys
 from packaging.version import Version
-from project_types import detect_project_type
+from project_types import detect_project_type, discover_apps
 
-apps = ["vkhgaruda"]
 reltype = ""
 hostingsite = ""
 rootdir = ""
@@ -95,8 +94,9 @@ def main():
         sys.exit(1)
 
     # get project type - flutter or react
-    project = detect_project_type(rootdir, apps)
-    print(f"Detected project type: {project.name}")
+    project = detect_project_type(rootdir)
+    apps = discover_apps(rootdir, project)
+    print(f"Detected project type: {project.name} (apps: {', '.join(apps)})")
 
     print(f"Get the current version from {project.version_file}")
     branch_from_version = False
