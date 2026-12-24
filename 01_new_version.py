@@ -151,14 +151,14 @@ def main():
     try:
         create_or_switch_branch(newversion, oldversion)
         project.set_version(rootdir, apps, newversion)
-        set_value_in_file('vkhpackages/lib/common/const.dart', "version", f"\"{newversion}\";")
+        # set_value_in_file('vkhpackages/lib/common/const.dart', "version", f"\"{newversion}\";")
     except subprocess.CalledProcessError:
         print("ERROR: Failed to create new branch")
         sys.exit(1)
   
     # set database path
-    set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootGaruda", " \"TEST/GARUDA_01\";")
-    set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootSangeetSeva", " \"TEST/SANGEETSEVA_01\";")
+    # set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootGaruda", " \"TEST/GARUDA_01\";")
+    # set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootSangeetSeva", " \"TEST/SANGEETSEVA_01\";")
 
     # Set the remote for the new branch and push
     try:
