@@ -3,6 +3,7 @@ import sys
 import subprocess
 import sys
 from packaging.version import Version
+from project_types import detect_project_type
 
 apps = ["vkhgaruda"]
 reltype = ""
@@ -93,25 +94,23 @@ def main():
         print("Invalid version type")
         sys.exit(1)
 
-    print("Get the current version from pubspec.yaml")
+    # get project type - flutter or react
+    project = detect_project_type(rootdir, apps)
+    print(f"Detected project type: {project.name}")
+
+    print(f"Get the current version from {project.version_file}")
     branch_from_version = False
     if len(sys.argv) > 1:
         oldversion = sys.argv[1]
         branch_from_version = True
     else:
         try:
-            versions = []
-            for app in apps:
-                version_full = get_value_from_file(f'{app}/pubspec.yaml', "version")
-                if version_full:
-                    v = version_full.split('+')[0].strip()
-                    versions.append(v)
-            oldversion = max(versions, key=Version) if versions else None
+            oldversion = project.get_version(rootdir, apps)
         except Exception:
-            print("Failed to retrieve version from pubspec.yaml")
+            print(f"Failed to retrieve version from {project.version_file}")
             oldversion = None
 
-    print("Increment the version number based on user selection")
+    # Increment the version number based on user selection
     if branch_from_version and oldversion:
         # Use the provided version as base
         if version_type == "major":
@@ -148,29 +147,20 @@ def main():
     
     newversion = f"{major}.{minor}.{bugfix}"
 
-    print("Checkout a new branch based on the latest branch")
+    # Checkout a new branch based on the latest branch
     try:
         create_or_switch_branch(newversion, oldversion)
-        for app in apps:
-            # Get the old build number from pubspec.yaml
-            old_version_string = get_value_from_file(f'{app}/pubspec.yaml', "version")
-            old_build_number = 1  # default if no build number exists
-            if '+' in old_version_string:
-                old_build_number = int(old_version_string.split('+')[1])
-            # Set new version with incremented build number
-            set_value_in_file(f'{app}/pubspec.yaml', "version", f'{newversion}+{old_build_number + 1}')
+        project.set_version(rootdir, apps, newversion)
         set_value_in_file('vkhpackages/lib/common/const.dart', "version", f"\"{newversion}\";")
     except subprocess.CalledProcessError:
         print("ERROR: Failed to create new branch")
         sys.exit(1)
   
-    print("set database path")
+    # set database path
     set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootGaruda", " \"TEST/GARUDA_01\";")
     set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootSangeetSeva", " \"TEST/SANGEETSEVA_01\";")
 
-    # No longer need to call increment_version_suffix since we already set the correct build number above
-
-    print("Set the remote for the new branch and push")
+    # Set the remote for the new branch and push
     try:
         subprocess.check_output(["git", "push", "-u", "origin", newversion])
         print("Remote set for new branch")
