@@ -24,3 +24,4 @@ For my **KCD Scanner** app, I have created a UI for the **All** pages. Perform a
 7. Suggest any performance improvement measures
 8. Check if any secret keys are accidentally pushed to git
 9. Check for any missing implementation for a function
+10. Detect any leadkages in the code
