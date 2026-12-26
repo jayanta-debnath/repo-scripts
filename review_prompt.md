@@ -1,6 +1,8 @@
+# Prompt
+
 For my **KCD Scanner** app, I have created a UI for the **All** pages. Perform a code review.
 
-**List of requirements to verify against:**
+# List of requirements to verify against
 
 - home page
 - barcode scanner
@@ -13,7 +15,7 @@ For my **KCD Scanner** app, I have created a UI for the **All** pages. Perform a
 - haptic for barcode scanner
 - nice app name
 
-**Points to check during review:**
+# Points to check during review
 
 1. Adherence to requirements
 2. Sanity checks are in place
@@ -25,3 +27,5 @@ For my **KCD Scanner** app, I have created a UI for the **All** pages. Perform a
 8. Check if any secret keys are accidentally pushed to git
 9. Check for any missing implementation for a function
 10. Detect any leadkages in the code
+
+
