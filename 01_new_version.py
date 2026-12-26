@@ -3,9 +3,8 @@ import sys
 import subprocess
 import sys
 from packaging.version import Version
-from project_types import detect_project_type
+from project_types import detect_project_type, discover_apps
 
-apps = ["vkhgaruda"]
 reltype = ""
 hostingsite = ""
 rootdir = ""
@@ -32,6 +31,25 @@ def get_submodules(rootdir):
     if result.returncode != 0 or not result.stdout.strip():
         return []
     return [line.split(None, 1)[1] for line in result.stdout.strip().splitlines()]
+
+def checkout_submodules(rootdir, branch_name):
+    """Initialize all submodules and check out branch_name in each."""
+    submodules = get_submodules(rootdir)
+    if not submodules:
+        return
+    print(f"Checking out {len(submodules)} submodule(s) on branch: {branch_name}")
+    subprocess.check_call(["git", "submodule", "update", "--init"], cwd=rootdir)
+    for rel_path in submodules:
+        sub_path = os.path.join(rootdir, rel_path)
+        exists = subprocess.run(
+            ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+            cwd=sub_path,
+        ).returncode == 0
+        if exists:
+            subprocess.check_call(["git", "checkout", branch_name], cwd=sub_path)
+        else:
+            subprocess.check_call(["git", "checkout", "-b", branch_name], cwd=sub_path)
+        print(f"  Submodule '{rel_path}' -> branch '{branch_name}'")
 
 def get_value_from_file(filepath, search_string):
     ret = ""
@@ -111,8 +129,9 @@ def main():
         sys.exit(1)
 
     # get project type - flutter or react
-    project = detect_project_type(rootdir, apps)
-    print(f"Detected project type: {project.name}")
+    project = detect_project_type(rootdir)
+    apps = discover_apps(rootdir, project)
+    print(f"Detected project type: {project.name} (apps: {', '.join(apps)})")
 
     print(f"Get the current version from {project.version_file}")
     branch_from_version = False
@@ -162,23 +181,26 @@ def main():
         oldversion = "main"
     
     newversion = f"{major}.{minor}.{bugfix}"
+    app_name = os.path.basename(rootdir)
+    branch_name = f"{app_name}_{newversion}"
 
     # Checkout a new branch based on the latest branch
     try:
-        create_or_switch_branch(newversion, oldversion)
+        create_or_switch_branch(branch_name, oldversion)
+        checkout_submodules(rootdir, branch_name)
         project.set_version(rootdir, apps, newversion)
-        set_value_in_file('vkhpackages/lib/common/const.dart', "version", f"\"{newversion}\";")
+        # set_value_in_file('vkhpackages/lib/common/const.dart', "version", f"\"{newversion}\";")
     except subprocess.CalledProcessError:
         print("ERROR: Failed to create new branch")
         sys.exit(1)
   
     # set database path
-    set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootGaruda", " \"TEST/GARUDA_01\";")
-    set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootSangeetSeva", " \"TEST/SANGEETSEVA_01\";")
+    # set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootGaruda", " \"TEST/GARUDA_01\";")
+    # set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootSangeetSeva", " \"TEST/SANGEETSEVA_01\";")
 
     # Set the remote for the new branch and push
     try:
-        subprocess.check_output(["git", "push", "-u", "origin", newversion])
+        subprocess.check_output(["git", "push", "-u", "origin", branch_name])
         print("Remote set for new branch")
     except subprocess.CalledProcessError:
         print("Failed to set remote for new branch")
