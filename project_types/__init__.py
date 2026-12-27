@@ -2,11 +2,13 @@ import os
 
 from .base import ProjectTypeHandler
 from .flutter import FlutterProject
+from .python import PythonProject
 from .react import ReactProject
 
 HANDLERS: list[ProjectTypeHandler] = [
     FlutterProject(),
     ReactProject(),
+    PythonProject(),
 ]
 
 

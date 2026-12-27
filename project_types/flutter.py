@@ -1,5 +1,4 @@
 import os
-from packaging.version import Version
 
 from .base import ProjectTypeHandler
 
@@ -29,23 +28,18 @@ class FlutterProject(ProjectTypeHandler):
                 else:
                     file.write(line)
 
-    def get_version(self, rootdir: str, apps: list[str]) -> str | None:
-        versions = []
-        for app in apps:
-            filepath = os.path.join(rootdir, app, self.version_file)
-            version_full = self._read_version_field(filepath)
-            if version_full:
-                versions.append(version_full.split("+")[0].strip())
-        return max(versions, key=Version) if versions else None
+    def get_version(self, rootdir: str) -> str | None:
+        filepath = os.path.join(rootdir, self.version_file)
+        version_full = self._read_version_field(filepath)
+        return version_full.split("+")[0].strip() if version_full else None
 
-    def set_version(self, rootdir: str, apps: list[str], newversion: str) -> None:
-        for app in apps:
-            filepath = os.path.join(rootdir, app, self.version_file)
-            old_version_string = self._read_version_field(filepath)
-            old_build_number = 1
-            if "+" in old_version_string:
-                old_build_number = int(old_version_string.split("+")[1])
-            self._write_version_field(filepath, f"{newversion}+{old_build_number + 1}")
+    def set_version(self, rootdir: str, newversion: str) -> None:
+        filepath = os.path.join(rootdir, self.version_file)
+        old_version_string = self._read_version_field(filepath)
+        old_build_number = 1
+        if "+" in old_version_string:
+            old_build_number = int(old_version_string.split("+")[1])
+        self._write_version_field(filepath, f"{newversion}+{old_build_number + 1}")
 
     def get_app_name(self, rootdir: str, app: str = ".") -> str | None:
         filepath = os.path.join(rootdir, app, self.version_file)

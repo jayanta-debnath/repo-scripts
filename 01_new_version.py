@@ -2,12 +2,16 @@ import os
 import sys
 import subprocess
 import sys
-from packaging.version import Version
-from project_types import detect_project_type, discover_apps
+import re
+from project_types import get_handler
 
 reltype = ""
 hostingsite = ""
 rootdir = ""
+
+def is_semver(version):
+    """Return whether version is a numeric MAJOR.MINOR.PATCH version."""
+    return re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version) is not None
 
 def create_or_switch_branch(newversion, oldversion):
     """Create a new branch """
@@ -116,6 +120,15 @@ def main():
     global rootdir
     rootdir = run_command('git rev-parse --show-toplevel')
 
+    # Prompt for project type
+    projectid = input("Select project type (1. Flutter, 2. React, 3. Python): ")
+    project_types = {"1": "flutter", "2": "react", "3": "python"}
+    if projectid not in project_types:
+        print("Invalid project type")
+        sys.exit(1)
+    project = get_handler(project_types[projectid])
+    print(f"Selected project type: {project.name} (repository root)")
+
     # Prompt for version type
     versionid = input("Enter version type (1. major, 2. minor, 3. bugfix): ")
     if versionid == "1":
@@ -128,11 +141,6 @@ def main():
         print("Invalid version type")
         sys.exit(1)
 
-    # get project type - flutter or react
-    project = detect_project_type(rootdir)
-    apps = discover_apps(rootdir, project)
-    print(f"Detected project type: {project.name} (apps: {', '.join(apps)})")
-
     print(f"Get the current version from {project.version_file}")
     branch_from_version = False
     if len(sys.argv) > 1:
@@ -140,10 +148,15 @@ def main():
         branch_from_version = True
     else:
         try:
-            oldversion = project.get_version(rootdir, apps)
+            oldversion = project.get_version(rootdir)
         except Exception:
             print(f"Failed to retrieve version from {project.version_file}")
             oldversion = None
+    if(oldversion == None):
+        oldversion = input("Enter new version: ")
+    if not is_semver(oldversion):
+        print("Invalid version format. Expected MAJOR.MINOR.PATCH (for example, 1.2.3).")
+        sys.exit(1)
 
     # Increment the version number based on user selection
     if branch_from_version and oldversion:
@@ -188,16 +201,12 @@ def main():
     try:
         create_or_switch_branch(branch_name, oldversion)
         checkout_submodules(rootdir, branch_name)
-        project.set_version(rootdir, apps, newversion)
+        project.set_version(rootdir, newversion)
         # set_value_in_file('vkhpackages/lib/common/const.dart', "version", f"\"{newversion}\";")
     except subprocess.CalledProcessError:
         print("ERROR: Failed to create new branch")
         sys.exit(1)
   
-    # set database path
-    # set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootGaruda", " \"TEST/GARUDA_01\";")
-    # set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootSangeetSeva", " \"TEST/SANGEETSEVA_01\";")
-
     # Set the remote for the new branch and push
     try:
         subprocess.check_output(["git", "push", "-u", "origin", branch_name])
@@ -221,7 +230,7 @@ def main():
             print(f"Failed to set remote for submodule '{rel_path}'")
    
     print("all operations completed")
-    input("Log the Start Date, recompute timetracker and press Enter...")
+    input("Log the Start Date in Milestone, recompute timetracker and press Enter...")
 
 
 if __name__ == "__main__":

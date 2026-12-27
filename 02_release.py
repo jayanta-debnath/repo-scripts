@@ -493,7 +493,7 @@ def main():
     branch_name = run_command("git rev-parse --abbrev-ref HEAD")
     branch_name = branch_name.lstrip()
     version_file = os.path.join(app, project.version_file)
-    version = project.get_version(rootdir, [app])
+    version = project.get_version(rootdir)
     if not version:
         print(f"ERROR: Could not read version from {version_file}")
         sys.exit(1)
