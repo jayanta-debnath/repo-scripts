@@ -469,7 +469,7 @@ def create_sample_config(rootdir):
                         line_body,
                     )
                     if match:
-                        line_body = match.group(1)
+                        line_body = match.group(1) + ('""' if suffix == ".toml" else "")
                     blanked_lines.append(line_body + line_ending)
                 content = "".join(blanked_lines)
 
