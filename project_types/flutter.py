@@ -55,5 +55,5 @@ class FlutterProject(ProjectTypeHandler):
                     continue
                 if line.startswith("name:") and ":" in line:
                     _, value = line.split(":", 1)
-                    return value.strip() or None
+                    return value.strip().strip('"').strip("'") or None
         return None

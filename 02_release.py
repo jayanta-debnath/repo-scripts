@@ -1,17 +1,12 @@
 import subprocess
 import sys
 import os
-import shutil
 import json
 import argparse
-from datetime import datetime, time
-import firebase_admin
-from firebase_admin import credentials
 import requests
 from project_types import detect_project_type
 
 reltype = ""
-hostingsite = ""
 rootdir = ""
 target = "both"  # Default: build both web and apk
 verbose = False  # Default: detailed logging disabled
@@ -22,7 +17,7 @@ def upload_to_gdrive(
     file_path,
     remote_name=None,
     folder_id=None,
-    cred_file="../garuda-1ba07-firebase-adminsdk-fbsvc-c07e3d6e0a.json",
+    cred_file=None,
 ):
     """Upload a file directly to Google Drive using a service account.
 
@@ -37,6 +32,9 @@ def upload_to_gdrive(
     """
     if not os.path.isfile(file_path):
         print(f"ERROR: File not found: {file_path}")
+        return False
+    if not cred_file or not os.path.isfile(cred_file):
+        print(f"ERROR: Credentials file not found: {cred_file}")
         return False
 
     try:
@@ -148,7 +146,12 @@ def update_changelog(app, version):
     log_messages = filtered_log_messages
     log_messages.reverse()
 
-    changelog_file = f"{rootdir}/{app}/changelog_{app}.json"
+    app_label = os.path.basename(rootdir) if app == "." else app
+    changelog_file = os.path.join(rootdir, app, f"changelog_{app_label}.json")
+    if not os.path.isfile(changelog_file):
+        print(f"Changelog file not found, skipping: {changelog_file}")
+        return
+
     print(f"write changelog: {changelog_file}")
     with open(changelog_file, "r") as file:
         changelog = json.load(file)
@@ -191,8 +194,12 @@ def update_changelog(app, version):
     with open(changelog_file, "w") as file:
         json.dump(changelog, file, indent=4)
 
+    testspec_path = os.path.join(rootdir, "test", "nitya_seva.md")
+    if not os.path.isfile(testspec_path):
+        return
+
     print("Testcases refreshing")
-    with open(f"{rootdir}/test/nitya_seva.md", "r+") as testspec:
+    with open(testspec_path, "r+") as testspec:
         content = testspec.read()
         testspec.seek(0)
         testspec.write(content.replace("-[x]", "-[]"))
@@ -223,7 +230,6 @@ def set_parameters():
     global rootdir
     global reltype
     global target
-    global app_selection
     global verbose
 
     # Parse command line arguments
@@ -273,39 +279,6 @@ Examples:
     print(f"Verbose logging: {verbose}")
 
     rootdir = run_command("git rev-parse --show-toplevel")
-
-
-def replace_string_in_file(filepath, search_string, replacement_string):
-    curdir = os.getcwd()
-    os.chdir(rootdir)
-    with open(filepath, "r") as file:
-        lines = file.readlines()
-    with open(filepath, "w") as file:
-        for line in lines:
-            if search_string in line:
-                file.write(replacement_string)
-            else:
-                file.write(line)
-    os.chdir(curdir)
-
-
-def set_value_in_file(filepath, search_string, value):
-    curdir = os.getcwd()
-    os.chdir(rootdir)
-    with open(filepath, "r") as file:
-        lines = file.readlines()
-    with open(filepath, "w") as file:
-        for line in lines:
-            if search_string in line:
-                if "=" in line:
-                    key, _ = line.split("=", 1)
-                    file.write(f"{key}={value}\n")
-                elif ":" in line:
-                    key, _ = line.split(":", 1)
-                    file.write(f"{key}: {value}\n")
-            else:
-                file.write(line)
-    os.chdir(curdir)
 
 
 def get_value_from_file(filepath, search_string):
@@ -369,6 +342,47 @@ def apply_dart_fix(cwd):
         print(f"An unexpected error occurred: {e}")
 
 
+def merge_branch_into_main(cwd, branch_name):
+    """Merge branch_name into main in the given repo directory, pausing on conflicts."""
+    print(f"Merging '{branch_name}' into main in {cwd}")
+    subprocess.check_call(["git", "checkout", "main"], cwd=cwd)
+    subprocess.check_call(["git", "pull"], cwd=cwd)
+    merge_result = subprocess.run(
+        ["git", "merge", branch_name],
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if merge_result.returncode != 0:
+        print(merge_result.stdout)
+        print(merge_result.stderr)
+        while True:
+            unmerged = subprocess.run(
+                ["git", "ls-files", "-u"],
+                cwd=cwd,
+                stdout=subprocess.PIPE,
+                text=True,
+            ).stdout.strip()
+            if not unmerged:
+                break
+            input(
+                f"Merge conflicts detected in {cwd}. Resolve conflicts, stage the files "
+                "(git add), and press Enter to resume..."
+            )
+        merge_head_path = subprocess.check_output(
+            ["git", "rev-parse", "--git-path", "MERGE_HEAD"],
+            cwd=cwd,
+            text=True,
+        ).strip()
+        if not os.path.isabs(merge_head_path):
+            merge_head_path = os.path.join(cwd, merge_head_path)
+        if os.path.exists(merge_head_path):
+            subprocess.check_call(["git", "commit", "--no-edit"], cwd=cwd)
+    subprocess.check_call(["git", "push", "origin", "main"], cwd=cwd)
+    print(f"Successfully merged '{branch_name}' into main and pushed ({cwd})")
+
+
 def commit_and_push(cwd, commit_message):
     """Commit all changes and push to origin in the given repo directory."""
     status = subprocess.run(
@@ -389,7 +403,110 @@ def commit_and_push(cwd, commit_message):
         print(f"No changes to commit in {cwd}")
 
 
-def release():
+def create_sample_config(rootdir):
+    """Create a sanitized copy of the config folder as config_sample."""
+    import re
+    import shutil
+
+    config_dir = os.path.join(rootdir, "config")
+    sample_dir = os.path.join(rootdir, "config_sample")
+    if not os.path.isdir(config_dir):
+        print(f"Config folder not found, skipping sample creation: {config_dir}")
+        return
+
+    if os.path.isdir(sample_dir):
+        shutil.rmtree(sample_dir)
+
+    shutil.copytree(config_dir, sample_dir, symlinks=True)
+
+    secret_terms = (
+        "secret",
+        "password",
+        "passwd",
+        "token",
+        "apikey",
+        "api_key",
+        "privatekey",
+        "private_key",
+        "credential",
+        "accesskey",
+        "access_key",
+        "auth",
+    )
+
+    def is_secret_name(name):
+        normalized = re.sub(r"[^a-z0-9]", "", str(name).lower())
+        compact_terms = tuple(re.sub(r"[^a-z0-9]", "", term) for term in secret_terms)
+        return any(term in normalized for term in compact_terms)
+
+    def mangle_json(value):
+        if isinstance(value, dict):
+            return {
+                key: "REDACTED" if is_secret_name(key) else mangle_json(child)
+                for key, child in value.items()
+            }
+        if isinstance(value, list):
+            return [mangle_json(child) for child in value]
+        return value
+
+    for dirpath, _, filenames in os.walk(sample_dir):
+        for filename in filenames:
+            filepath = os.path.join(dirpath, filename)
+            if os.path.islink(filepath):
+                continue
+
+            suffix = os.path.splitext(filename)[1].lower()
+            if suffix in (".pem", ".key", ".p12", ".pfx"):
+                with open(filepath, "w", encoding="utf-8") as file:
+                    file.write("REDACTED\n")
+                continue
+
+            try:
+                with open(filepath, "r", encoding="utf-8") as file:
+                    content = file.read()
+            except (UnicodeDecodeError, OSError):
+                continue
+
+            if suffix == ".json":
+                try:
+                    mangled = mangle_json(json.loads(content))
+                    content = json.dumps(mangled, indent=2, ensure_ascii=False) + "\n"
+                except json.JSONDecodeError:
+                    pass
+            else:
+                mangled_lines = []
+                for line in content.splitlines(keepends=True):
+                    line_ending = "\n" if line.endswith("\n") else ""
+                    line_body = line[:-1] if line_ending else line
+                    match = re.match(
+                        r"^(\s*(?:export\s+)?[\"']?[^\"'=:#]+[\"']?\s*[=:]\s*)(.*)$",
+                        line_body,
+                    )
+                    if match:
+                        name = re.sub(
+                            r"[\"']",
+                            "",
+                            match.group(1).split("=", 1)[0].split(":", 1)[0].strip(),
+                        )
+                        if is_secret_name(name):
+                            line_body = match.group(1) + "REDACTED"
+                    line_body = re.sub(
+                        r"(?i)((?:[?&]|^)(?:key|token|secret|password|auth)=)[^&#\s]+",
+                        r"\1REDACTED",
+                        line_body,
+                    )
+                    mangled_lines.append(line_body + line_ending)
+                content = "".join(mangled_lines)
+
+            with open(filepath, "w", encoding="utf-8") as file:
+                file.write(content)
+
+    print(f"Created sanitized sample config folder: {sample_dir}")
+
+
+def main():
+    set_parameters()
+
     os.chdir(rootdir)
 
     # get project type - flutter or react
@@ -406,13 +523,6 @@ def release():
         print(f"ERROR: Could not read version from {version_file}")
         sys.exit(1)
 
-    # fetch version suffix
-    version_suffix = "0"
-    if project.name == "flutter":
-        version_full = get_value_from_file(version_file, "version")
-        if "+" in version_full:
-            version_suffix = version_full.split("+")[1].strip()
-
     input("Log the time taken in github milestone and press Enter...")
 
     if branch_name != "main":
@@ -421,18 +531,19 @@ def release():
 
         # detect submodules
         submodules = get_submodules(rootdir)
-        commit_message = (
-            "post release changes" if branch_name == "main" else f"release {branch_name}"
-        )
+        commit_message = f"release {branch_name}"
 
+        # Applying dart fix
         if project.name == "flutter":
-            # Applying dart fix
             apply_dart_fix(rootdir)
             for rel_path in submodules:
                 sub_path = os.path.join(rootdir, rel_path)
                 if os.path.isfile(os.path.join(sub_path, "pubspec.yaml")):
                     print(f"Applying dart fix in submodule '{rel_path}'")
                     apply_dart_fix(sub_path)
+
+        # create sample config
+        create_sample_config(rootdir)
 
         # Commit and push changes in submodule
         for rel_path in submodules:
@@ -451,16 +562,24 @@ def release():
     elif project.name == "react":
         run_command("npm install")
 
+    if target in ["web", "both"]:
+        print("building for web")
+        if project.name == "flutter":
+            run_command("flutter clean")
+            run_command("flutter build web")
+        elif project.name == "react":
+            run_command("npm run build")
+
+    # apk deployment                   
     if reltype == "release":
-        # apk deployment                   
         if target in ["apk", "both"]:
             if project.name == "flutter":
-                # android build
                 run_command("flutter build apk --release")
-
-                # Upload APK to Google Drive
-                apk_path = "build/app/outputs/flutter-apk/app-release.apk"
                 app_name = project.get_app_name(rootdir, app) or os.path.basename(rootdir)
+                cred_file = os.path.join(
+                    rootdir, "config", f"{app_name}-gdrive-credentials.json"
+                )
+                apk_path = "build/app/outputs/flutter-apk/app-release.apk"
                 if os.path.exists(apk_path):
                     upload_to_gdrive(
                         apk_path,
@@ -472,58 +591,23 @@ def release():
             else:
                 print(f"Skipping APK build for {project.name} project")
 
-        ###############################
-        # Update Remote Config values #
-        ###############################
-        print("update firebase remote config")
 
-        # Get app prefix by removing 'vkh' from app name
-        app_prefix = app[3:]  # Remove first 3 characters
-
-        print(f"Setting {app_prefix}_version = {version}")
-        update_remote_config(f"{app_prefix}_version", version, cred_file=cred_file)
-
-        print(f"Setting {app_prefix}_version_suffix = {version_suffix}")
-        update_remote_config(
-            f"{app_prefix}_version_suffix", version_suffix, cred_file=cred_file
-        )
-
-        update = input(
-            "Do you want to force the users to update to the new version? (y/n)"
-        )
-        trigger = "false"
-        if update == "y":
-            trigger = "true"
-        print(f"Setting {app_prefix}_trigger_update = {trigger}")
-        update_remote_config(
-            f"{app_prefix}_trigger_update", "true", cred_file=cred_file
-        )
-
+        # merge feature branch into main (submodules first, then main repo)
         if branch_name != "main":
-            input("Raise a PR to main branch. Press Enter after PR is merged...")
-            print("Checking out main branch after release")
-            run_command("git checkout main")
-            run_command("git pull")
+            for rel_path in get_submodules(rootdir):
+                sub_path = os.path.join(rootdir, rel_path)
+                if not os.path.isdir(sub_path):
+                    continue
+                sub_branch = subprocess.check_output(
+                    ["git", "branch", "--show-current"],
+                    cwd=sub_path,
+                    text=True,
+                ).strip()
+                if not sub_branch or sub_branch == "main":
+                    continue
+                merge_branch_into_main(sub_path, sub_branch)
 
-
-def main():
-    set_parameters()
-
-    if reltype == "release" and is_temple_service_time():
-        warning = (
-            "Warning: Release started during temple service time "
-            "(Saturday/Sunday with 30-minute buffer)."
-        )
-        warnings.append(warning)
-        print("\n" + "!" * 70)
-        print(warning)
-        print(
-            "Proceeding may impact service time. Press Enter to continue or Ctrl+C to cancel."
-        )
-        print("!" * 70 + "\n")
-        input()
-
-    release()
+            merge_branch_into_main(rootdir, branch_name)
 
     # Print all warnings at the end
     if warnings:

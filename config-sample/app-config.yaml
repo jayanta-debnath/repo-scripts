@@ -1,0 +1,2 @@
+gdrive_upload_url: 'https://script.google.com/macros/s/YOUR_APPS_SCRIPT_DEPLOYMENT_ID/exec'
+github_token: 'YOUR_GITHUB_PERSONAL_ACCESS_TOKEN'
