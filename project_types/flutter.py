@@ -46,3 +46,14 @@ class FlutterProject(ProjectTypeHandler):
             if "+" in old_version_string:
                 old_build_number = int(old_version_string.split("+")[1])
             self._write_version_field(filepath, f"{newversion}+{old_build_number + 1}")
+
+    def get_app_name(self, rootdir: str, app: str = ".") -> str | None:
+        filepath = os.path.join(rootdir, app, self.version_file)
+        with open(filepath, "r") as file:
+            for line in file:
+                if line.lstrip().startswith("#"):
+                    continue
+                if line.startswith("name:") and ":" in line:
+                    _, value = line.split(":", 1)
+                    return value.strip() or None
+        return None

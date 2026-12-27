@@ -8,6 +8,7 @@ from datetime import datetime, time
 import firebase_admin
 from firebase_admin import credentials
 import requests
+from project_types import detect_project_type
 
 reltype = ""
 hostingsite = ""
@@ -17,87 +18,67 @@ verbose = False  # Default: detailed logging disabled
 warnings = []  # Collect warnings to display at the end
 
 
-def is_temple_service_time(now=None):
-    if now is None:
-        now = datetime.now()
-
-    # Saturday=5, Sunday=6
-    if now.weekday() not in (5, 6):
-        return False
-
-    current_time = now.time()
-    windows = [
-        (time(9, 30), time(13, 45)),
-        (time(15, 45), time(20, 45)),
-    ]
-
-    return any(start <= current_time <= end for start, end in windows)
-
-
-def update_remote_config(
-    param_key,
-    param_value,
+def upload_to_gdrive(
+    file_path,
+    remote_name=None,
+    folder_id=None,
     cred_file="../garuda-1ba07-firebase-adminsdk-fbsvc-c07e3d6e0a.json",
 ):
-    """Update a Firebase Remote Config parameter.
+    """Upload a file directly to Google Drive using a service account.
 
     Args:
-        param_key: The parameter key to update
-        param_value: The value to set
-        cred_file: Path to the Firebase credentials JSON file
+        file_path: Local path of the file to upload
+        remote_name: Destination filename on Google Drive (defaults to local basename)
+        folder_id: Optional Google Drive folder ID to upload into
+        cred_file: Path to the Google service account credentials JSON file
 
     Returns:
-        bool: True if successful, False otherwise
+        bool: True if upload succeeded, False otherwise
     """
+    if not os.path.isfile(file_path):
+        print(f"ERROR: File not found: {file_path}")
+        return False
+
     try:
-        # Initialize Firebase app if not already initialized
-        try:
-            app = firebase_admin.get_app()
-        except ValueError:
-            cred = credentials.Certificate(cred_file)
-            app = firebase_admin.initialize_app(cred)
-            cred = credentials.Certificate(cred_file)
-        else:
-            # Get credentials from existing app
-            cred = credentials.Certificate(cred_file)
+        from google.oauth2 import service_account
+        from google.auth.transport.requests import Request
 
-        # Get access token
-        access_token = cred.get_access_token().access_token
-        project_id = app.project_id
+        scopes = ["https://www.googleapis.com/auth/drive.file"]
+        creds = service_account.Credentials.from_service_account_file(
+            cred_file, scopes=scopes
+        )
+        creds.refresh(Request())
 
-        # Remote Config REST API endpoint
-        base_url = f"https://firebaseremoteconfig.googleapis.com/v1/projects/{project_id}/remoteConfig"
+        metadata = {"name": remote_name or os.path.basename(file_path)}
+        if folder_id:
+            metadata["parents"] = [folder_id]
 
-        # Get current template
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-        }
-        response = requests.get(base_url, headers=headers)
-        template = response.json()
+        headers = {"Authorization": f"Bearer {creds.token}"}
+        with open(file_path, "rb") as f:
+            files = {
+                "metadata": (
+                    "metadata",
+                    json.dumps(metadata),
+                    "application/json; charset=UTF-8",
+                ),
+                "file": (metadata["name"], f, "application/octet-stream"),
+            }
+            response = requests.post(
+                "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+                headers=headers,
+                files=files,
+            )
 
-        # Update or add the parameter
-        if "parameters" not in template:
-            template["parameters"] = {}
-
-        template["parameters"][param_key] = {"defaultValue": {"value": param_value}}
-
-        # Update the template
-        headers["Content-Type"] = "application/json; UTF-8"
-        etag = response.headers.get("ETag")
-        if etag:
-            headers["If-Match"] = etag
-
-        response = requests.put(base_url, headers=headers, json=template)
-        if response.status_code == 200:
-            print("Remote Config updated successfully!")
-            print(f"{param_key} set to: {param_value}")
+        if response.status_code in (200, 201):
+            file_id = response.json().get("id")
+            print(f"Uploaded '{metadata['name']}' to Google Drive (id: {file_id})")
             return True
         else:
-            print(f"Error updating Remote Config: {response.status_code}")
+            print(f"Error uploading to Google Drive: {response.status_code}")
             print(response.text)
             return False
     except Exception as e:
-        print(f"Error updating Remote Config: {e}")
+        print(f"Error uploading to Google Drive: {e}")
         return False
 
 
@@ -247,7 +228,7 @@ def set_parameters():
 
     # Parse command line arguments
     parser = argparse.ArgumentParser(
-        description="Build and release Flutter application",
+        description="Build and release Flutter or React application",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -292,22 +273,6 @@ Examples:
     print(f"Verbose logging: {verbose}")
 
     rootdir = run_command("git rev-parse --show-toplevel")
-
-
-def set_hosting_site(app):
-    global hostingsite
-    if app == "vkhgaruda" and reltype == "release":
-        hostingsite = "vkhillgaruda"
-    elif app == "vkhgaruda" and reltype == "test":
-        hostingsite = "testgaruda"
-    elif app == "vkhsangeetseva" and reltype == "release":
-        hostingsite = "govindasangeetseva"
-    elif app == "vkhsangeetseva" and reltype == "test":
-        hostingsite = "testsangeetseva"
-    else:
-        print("Hosting site could not be determined")
-        sys.exit(1)
-    print(f"Hosting site: {hostingsite}")
 
 
 def replace_string_in_file(filepath, search_string, replacement_string):
@@ -361,208 +326,151 @@ def get_value_from_file(filepath, search_string):
                 key, value = line.split(":", 1)
                 ret = value.strip()
                 break
-    return ret
     os.chdir(curdir)
+    return ret
+    
 
 
-def has_firebase_functions(app):
-    """Check if the app has Firebase functions configured.
+def get_submodules(rootdir):
+    """Return a list of submodule paths configured in .gitmodules."""
+    gitmodules = os.path.join(rootdir, ".gitmodules")
+    if not os.path.isfile(gitmodules):
+        return []
+    result = subprocess.run(
+        ["git", "config", "--file", gitmodules, "--get-regexp", r"^submodule\..*\.path$"],
+        cwd=rootdir,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return []
+    return [line.split(None, 1)[1] for line in result.stdout.strip().splitlines()]
 
-    Args:
-        app: The app name (e.g., 'vkhgaruda' or 'vkhsangeetseva')
 
-    Returns:
-        bool: True if functions are configured, False otherwise
-    """
+def apply_dart_fix(cwd):
+    """Run dart fix --apply in the given directory."""
     try:
-        firebase_json_path = f"{rootdir}/{app}/firebase.json"
-        if not os.path.exists(firebase_json_path):
-            return False
-
-        with open(firebase_json_path, "r") as f:
-            firebase_config = json.load(f)
-            confirm = input("Do you want to publish the firebase function? (y/n) ")
-            if confirm == "n":
-                return False
-            # Check if 'functions' key exists and is not empty
-            return (
-                "functions" in firebase_config and len(firebase_config["functions"]) > 0
-            )
+        result = subprocess.run(
+            "dart fix --apply",
+            capture_output=True,
+            text=True,
+            shell=True,
+            cwd=cwd,
+        )
+        print(result.stdout)
+        if result.returncode != 0:
+            print(result.stderr)
+    except subprocess.CalledProcessError as e:
+        print(f"CalledProcessError: {e}")
+    except FileNotFoundError as e:
+        print(f"FileNotFoundError: {e}")
     except Exception as e:
-        print(f"Warning: Could not check Firebase functions configuration: {e}")
-        return False
+        print(f"An unexpected error occurred: {e}")
+
+
+def commit_and_push(cwd, commit_message):
+    """Commit all changes and push to origin in the given repo directory."""
+    status = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if status.returncode != 0:
+        print(f"Failed to check git status in {cwd}:\n{status.stderr}")
+        return
+    if status.stdout.strip():
+        subprocess.check_call(["git", "add", "-A"], cwd=cwd)
+        subprocess.check_call(["git", "commit", "-m", commit_message], cwd=cwd)
+        subprocess.check_call(["git", "push", "origin"], cwd=cwd)
+    else:
+        print(f"No changes to commit in {cwd}")
 
 
 def release():
-    app = "vkhgaruda"
     os.chdir(rootdir)
+
+    # get project type - flutter or react
+    project = detect_project_type(rootdir)
+    app = "."
+    print(f"Detected project type: {project.name}")
 
     # get the branch name
     branch_name = run_command("git rev-parse --abbrev-ref HEAD")
     branch_name = branch_name.lstrip()
-    version_full = get_value_from_file(f"{app}/pubspec.yaml", "version")
-    if not version_full:
-        print(f"ERROR: Could not read version from {app}/pubspec.yaml")
+    version_file = os.path.join(app, project.version_file)
+    version = project.get_version(rootdir, [app])
+    if not version:
+        print(f"ERROR: Could not read version from {version_file}")
         sys.exit(1)
 
-    version = version_full.split("+")[0].strip()
-    version_suffix = version_full.split("+")[1].strip() if "+" in version_full else "0"
+    # fetch version suffix
+    version_suffix = "0"
+    if project.name == "flutter":
+        version_full = get_value_from_file(version_file, "version")
+        if "+" in version_full:
+            version_suffix = version_full.split("+")[1].strip()
 
     input("Log the time taken in github milestone and press Enter...")
 
-    # Changing directory to app folder
-    try:
-        os.chdir(app)
-    except FileNotFoundError:
-        print(f"Error: '{app}' directory not found.")
-        sys.exit(1)
-
     if branch_name != "main":
+        # update changelog
         update_changelog(app, version)
 
-        print("Undo main patch for testing")
-        main_file = f"{rootdir}/{app}/lib/main.dart"
-        search_string = "      home: test,"
-        replacement_string = "      home: home,\n"
-        with open(main_file, "r") as file:
-            lines = file.readlines()
-        with open(main_file, "w") as file:
-            for line in lines:
-                if search_string in line:
-                    file.write(replacement_string)
-                else:
-                    file.write(line)
-
-        print("Applying dart fix")
-        try:
-            result = subprocess.run(
-                "dart fix --apply", capture_output=True, text=True, shell=True
-            )
-            print(result.stdout)
-            if result.returncode != 0:
-                print(result.stderr)
-        except subprocess.CalledProcessError as e:
-            print(f"CalledProcessError: {e}")
-        except FileNotFoundError as e:
-            print(f"FileNotFoundError: {e}")
-        except Exception as e:
-            print(f"An unexpected error occurred: {e}")
-
-        print("set database path")
-        prefix = ""
-        if reltype == "test":
-            prefix = "TEST/"
-        set_value_in_file(
-            "vkhpackages/lib/common/const.dart",
-            "final String dbrootGaruda",
-            f' "{prefix}GARUDA_01";',
-        )
-        set_value_in_file(
-            "vkhpackages/lib/common/const.dart",
-            "final String dbrootSangeetSeva",
-            f' "{prefix}SANGEETSEVA_01";',
+        # detect submodules
+        submodules = get_submodules(rootdir)
+        commit_message = (
+            "post release changes" if branch_name == "main" else f"release {branch_name}"
         )
 
-        print("commit all changes and push to git")
-        if run_command("git status --porcelain"):
-            run_command("git add -A")
-            if branch_name == "main":
-                run_command('git commit -m "post release changes"')
-            else:
-                run_command(f'git commit -m "release {branch_name}"')
-            run_command("git push origin")
-        else:
-            print("No changes to commit")
+        if project.name == "flutter":
+            # Applying dart fix
+            apply_dart_fix(rootdir)
+            for rel_path in submodules:
+                sub_path = os.path.join(rootdir, rel_path)
+                if os.path.isfile(os.path.join(sub_path, "pubspec.yaml")):
+                    print(f"Applying dart fix in submodule '{rel_path}'")
+                    apply_dart_fix(sub_path)
 
-    # Build based on target parameter
-    run_command("flutter clean")
-    run_command("flutter pub get")
+        # Commit and push changes in submodule
+        for rel_path in submodules:
+            sub_path = os.path.join(rootdir, rel_path)
+            if not os.path.isdir(sub_path):
+                continue
+            commit_and_push(sub_path, commit_message)
 
-    ############################
-    # build related file paths #
-    ############################
-    cred_file = f"{rootdir}/garuda-1ba07-firebase-adminsdk-fbsvc-c07e3d6e0a.json"
-    key_file = "android/key.properties"
-    firebase_options_file = "lib/firebase_options.dart"
-    google_services_file = "android/app/google-services.json"
+        # commit all changes and push to git
+        commit_and_push(rootdir, commit_message)
 
-    files = [
-        cred_file,
-        key_file,
-        firebase_options_file,
-        google_services_file,
-    ]
-
-    missing_files = [f for f in files if not os.path.isfile(f)]
-    if missing_files:
-        print("ERROR: The following required files were not found:")
-        for f in missing_files:
-            print(f"  - {f}")
-        sys.exit(1)
-
-    ############################
-    # hosting deployment       #
-    ############################
-    if target in ["web", "both"]:
-        print("building for web")
-        run_command("flutter build web")
-        print("publish web app")
-        set_hosting_site(app)
-        deploy_command = f"firebase deploy --only hosting:{hostingsite}"
-        run_command(deploy_command, retries=2, retry_delay=10)
+    # Build based on project type and target parameter
+    if project.name == "flutter":
+        run_command("flutter clean")
+        run_command("flutter pub get")
+    elif project.name == "react":
+        run_command("npm install")
 
     if reltype == "release":
-        ####################################
-        # function deployment              #
-        ####################################
-        if has_firebase_functions(app):
-            print("deploying firebase functions")
-            run_command("firebase deploy --only functions", retries=2, retry_delay=10)
-        else:
-            print(
-                f"Skipping Firebase functions deployment - no functions configured for {app}"
-            )
-
-        ####################################
-        # apk deployment                   #
-        ####################################
+        # apk deployment                   
         if target in ["apk", "both"]:
-            # android build
-            print("building for android")
-            run_command("flutter build apk --release")
+            if project.name == "flutter":
+                # android build
+                run_command("flutter build apk --release")
 
-            # Upload Garuda APK to Google Drive
-            apk_path = "build/app/outputs/flutter-apk/app-release.apk"
-            new_apk_path = f"build/app/outputs/flutter-apk/vkhgaruda_v{version}.apk"
-            if os.path.exists(apk_path):
-                if os.path.exists(new_apk_path):
-                    os.remove(new_apk_path)
-                os.rename(apk_path, new_apk_path)
-
-                if app == "vkhgaruda":
-                    gdrive_sync_paths = [
-                        "/media/GoogleDrive/Documents/Spiritual/Garuda_releases",
-                        "W:\\media\\GoogleDrive\\Documents\\Spiritual\\Garuda_releases",
-                    ]
-                    gdrive_path = None
-                    for path in gdrive_sync_paths:
-                        if os.path.exists(path) and os.path.isdir(path):
-                            gdrive_path = path
-                            break
-                    if gdrive_path:
-                        dest_path = os.path.join(
-                            gdrive_path, os.path.basename(new_apk_path)
-                        )
-                        try:
-                            shutil.copy2(new_apk_path, dest_path)
-                            print(f"APK copied to Google Drive: {dest_path}")
-                        except Exception as e:
-                            print(f"Failed to copy APK to Google Drive: {e}")
-                    else:
-                        print("Google Drive sync folder not found, skipping upload")
-
+                # Upload APK to Google Drive
+                apk_path = "build/app/outputs/flutter-apk/app-release.apk"
+                app_name = project.get_app_name(rootdir, app) or os.path.basename(rootdir)
+                if os.path.exists(apk_path):
+                    upload_to_gdrive(
+                        apk_path,
+                        remote_name=f"{app_name}_v{version}.apk",
+                        cred_file=cred_file,
+                    )
+                else:
+                    print("ERROR: APK not found")
             else:
-                print("ERROR: APK not found")
+                print(f"Skipping APK build for {project.name} project")
 
         ###############################
         # Update Remote Config values #

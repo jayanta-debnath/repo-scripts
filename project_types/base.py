@@ -12,3 +12,7 @@ class ProjectTypeHandler(ABC):
     @abstractmethod
     def set_version(self, rootdir: str, apps: list[str], newversion: str) -> None:
         """Write the new version string into each app's version file."""
+
+    @abstractmethod
+    def get_app_name(self, rootdir: str, app: str = ".") -> str | None:
+        """Return the app name from the project's version/manifest file, or None."""
