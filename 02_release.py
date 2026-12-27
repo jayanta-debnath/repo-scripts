@@ -148,36 +148,37 @@ def update_changelog(app, version):
 
     app_label = os.path.basename(rootdir) if app == "." else app
     changelog_file = os.path.join(rootdir, app, f"changelog_{app_label}.json")
-    if not os.path.isfile(changelog_file):
-        print(f"Changelog file not found, skipping: {changelog_file}")
-        return
+    if os.path.isfile(changelog_file):
+        with open(changelog_file, "r") as file:
+            changelog = json.load(file)
+    else:
+        print(f"Changelog file not found, creating: {changelog_file}")
+        changelog = {}
 
     print(f"write changelog: {changelog_file}")
-    with open(changelog_file, "r") as file:
-        changelog = json.load(file)
-        if f"{version}" in changelog.keys():
-            for msg in log_messages:
-                if msg.startswith("feature:") or msg.startswith("feat:"):
-                    # Determine the prefix to remove
-                    prefix = "feature:" if msg.startswith("feature:") else "feat:"
-                    clean_msg = msg.replace(prefix, "").strip()
-                    if clean_msg not in changelog[f"{version}"]["features"]:
-                        changelog[f"{version}"]["features"].append(clean_msg)
-                elif msg.startswith("fix:"):
-                    clean_msg = msg.replace("fix:", "").strip()
-                    if clean_msg not in changelog[f"{version}"]["fixes"]:
-                        changelog[f"{version}"]["fixes"].append(clean_msg)
-        else:
-            changelog[f"{version}"] = {"features": [], "fixes": []}
-            for msg in log_messages:
-                if msg.startswith("feature:") or msg.startswith("feat:"):
-                    # Determine the prefix to remove
-                    prefix = "feature:" if msg.startswith("feature:") else "feat:"
-                    clean_msg = msg.replace(prefix, "").strip()
+    if f"{version}" in changelog.keys():
+        for msg in log_messages:
+            if msg.startswith("feature:") or msg.startswith("feat:"):
+                # Determine the prefix to remove
+                prefix = "feature:" if msg.startswith("feature:") else "feat:"
+                clean_msg = msg.replace(prefix, "").strip()
+                if clean_msg not in changelog[f"{version}"]["features"]:
                     changelog[f"{version}"]["features"].append(clean_msg)
-                elif msg.startswith("fix:"):
-                    clean_msg = msg.replace("fix:", "").strip()
+            elif msg.startswith("fix:"):
+                clean_msg = msg.replace("fix:", "").strip()
+                if clean_msg not in changelog[f"{version}"]["fixes"]:
                     changelog[f"{version}"]["fixes"].append(clean_msg)
+    else:
+        changelog[f"{version}"] = {"features": [], "fixes": []}
+        for msg in log_messages:
+            if msg.startswith("feature:") or msg.startswith("feat:"):
+                # Determine the prefix to remove
+                prefix = "feature:" if msg.startswith("feature:") else "feat:"
+                clean_msg = msg.replace(prefix, "").strip()
+                changelog[f"{version}"]["features"].append(clean_msg)
+            elif msg.startswith("fix:"):
+                clean_msg = msg.replace("fix:", "").strip()
+                changelog[f"{version}"]["fixes"].append(clean_msg)
 
     # Sort the changelog dictionary by keys in descending order using semantic versioning
     def version_key(version_string):
