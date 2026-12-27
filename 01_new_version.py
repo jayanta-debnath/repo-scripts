@@ -202,7 +202,6 @@ def main():
         create_or_switch_branch(branch_name, oldversion)
         checkout_submodules(rootdir, branch_name)
         project.set_version(rootdir, newversion)
-        # set_value_in_file('vkhpackages/lib/common/const.dart', "version", f"\"{newversion}\";")
     except subprocess.CalledProcessError:
         print("ERROR: Failed to create new branch")
         sys.exit(1)
