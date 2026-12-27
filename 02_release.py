@@ -571,8 +571,24 @@ def main():
         elif project.name == "react":
             run_command("npm run build")
 
-    # apk deployment                   
     if reltype == "release":
+        # merge feature branch into main (submodules first, then main repo)
+        if branch_name != "main":
+            for rel_path in get_submodules(rootdir):
+                sub_path = os.path.join(rootdir, rel_path)
+                if not os.path.isdir(sub_path):
+                    continue
+                sub_branch = subprocess.check_output(
+                    ["git", "branch", "--show-current"],
+                    cwd=sub_path,
+                    text=True,
+                ).strip()
+                if not sub_branch or sub_branch == "main":
+                    continue
+                merge_branch_into_main(sub_path, sub_branch)
+            merge_branch_into_main(rootdir, branch_name)
+
+        # apk deployment
         if target in ["apk", "both"]:
             if project.name == "flutter":
                 run_command("flutter build apk --release")
@@ -591,25 +607,8 @@ def main():
                     print("ERROR: APK not found")
             else:
                 print(f"Skipping APK build for {project.name} project")
-
-
-        # merge feature branch into main (submodules first, then main repo)
-        if branch_name != "main":
-            for rel_path in get_submodules(rootdir):
-                sub_path = os.path.join(rootdir, rel_path)
-                if not os.path.isdir(sub_path):
-                    continue
-                sub_branch = subprocess.check_output(
-                    ["git", "branch", "--show-current"],
-                    cwd=sub_path,
-                    text=True,
-                ).strip()
-                if not sub_branch or sub_branch == "main":
-                    continue
-                merge_branch_into_main(sub_path, sub_branch)
-
-            merge_branch_into_main(rootdir, branch_name)
-
+        
+        
     # Print all warnings at the end
     if warnings:
         print("\n" + "=" * 70)
