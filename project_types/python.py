@@ -6,6 +6,7 @@ from .base import ProjectTypeHandler
 
 class PythonProject(ProjectTypeHandler):
     name = "python"
+    version_file = ""
 
     def _find_project_field(
         self, filepath: str, field: str
