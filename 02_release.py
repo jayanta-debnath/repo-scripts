@@ -405,7 +405,7 @@ def commit_and_push(cwd, commit_message):
 
 
 def create_sample_config(rootdir):
-    """Create a sanitized copy of the config folder as config_sample."""
+    """Create a copy of the config folder with all key-value leaves blank."""
     import re
     import shutil
 
@@ -420,35 +420,15 @@ def create_sample_config(rootdir):
 
     shutil.copytree(config_dir, sample_dir, symlinks=True)
 
-    secret_terms = (
-        "secret",
-        "password",
-        "passwd",
-        "token",
-        "apikey",
-        "api_key",
-        "privatekey",
-        "private_key",
-        "credential",
-        "accesskey",
-        "access_key",
-        "auth",
-    )
-
-    def is_secret_name(name):
-        normalized = re.sub(r"[^a-z0-9]", "", str(name).lower())
-        compact_terms = tuple(re.sub(r"[^a-z0-9]", "", term) for term in secret_terms)
-        return any(term in normalized for term in compact_terms)
-
-    def mangle_json(value):
+    def blank_json_leaves(value):
         if isinstance(value, dict):
             return {
-                key: "REDACTED" if is_secret_name(key) else mangle_json(child)
+                key: blank_json_leaves(child)
                 for key, child in value.items()
             }
         if isinstance(value, list):
-            return [mangle_json(child) for child in value]
-        return value
+            return [blank_json_leaves(child) for child in value]
+        return ""
 
     for dirpath, _, filenames in os.walk(sample_dir):
         for filename in filenames:
@@ -459,7 +439,7 @@ def create_sample_config(rootdir):
             suffix = os.path.splitext(filename)[1].lower()
             if suffix in (".pem", ".key", ".p12", ".pfx"):
                 with open(filepath, "w", encoding="utf-8") as file:
-                    file.write("REDACTED\n")
+                    file.write("")
                 continue
 
             try:
@@ -470,39 +450,33 @@ def create_sample_config(rootdir):
 
             if suffix == ".json":
                 try:
-                    mangled = mangle_json(json.loads(content))
-                    content = json.dumps(mangled, indent=2, ensure_ascii=False) + "\n"
+                    blanked = blank_json_leaves(json.loads(content))
+                    content = json.dumps(blanked, indent=2, ensure_ascii=False) + "\n"
                 except json.JSONDecodeError:
                     pass
             else:
-                mangled_lines = []
+                blanked_lines = []
                 for line in content.splitlines(keepends=True):
                     line_ending = "\n" if line.endswith("\n") else ""
                     line_body = line[:-1] if line_ending else line
+                    stripped = line_body.lstrip()
+                    if not stripped or stripped.startswith(("#", "//", ";")):
+                        blanked_lines.append(line_body + line_ending)
+                        continue
+
                     match = re.match(
-                        r"^(\s*(?:export\s+)?[\"']?[^\"'=:#]+[\"']?\s*[=:]\s*)(.*)$",
+                        r'^(\s*(?:[-]\s*)?(?:export\s+)?["\']?[^"\'=:#]+["\']?\s*[:=]\s*)(.*)$',
                         line_body,
                     )
                     if match:
-                        name = re.sub(
-                            r"[\"']",
-                            "",
-                            match.group(1).split("=", 1)[0].split(":", 1)[0].strip(),
-                        )
-                        if is_secret_name(name):
-                            line_body = match.group(1) + "REDACTED"
-                    line_body = re.sub(
-                        r"(?i)((?:[?&]|^)(?:key|token|secret|password|auth)=)[^&#\s]+",
-                        r"\1REDACTED",
-                        line_body,
-                    )
-                    mangled_lines.append(line_body + line_ending)
-                content = "".join(mangled_lines)
+                        line_body = match.group(1)
+                    blanked_lines.append(line_body + line_ending)
+                content = "".join(blanked_lines)
 
             with open(filepath, "w", encoding="utf-8") as file:
                 file.write(content)
 
-    print(f"Created sanitized sample config folder: {sample_dir}")
+    print(f"Created sample config folder with blank values: {sample_dir}")
 
 
 def main():
