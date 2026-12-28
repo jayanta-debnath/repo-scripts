@@ -547,8 +547,6 @@ def main():
     branch_name = branch_name.lstrip()
     version = get_version_or_prompt(project, rootdir, branch_name)
 
-    input("Log the time taken in github milestone and press Enter...")
-
     if branch_name != "main":
         # update changelog
         update_changelog(app, version)
@@ -634,6 +632,8 @@ def main():
                     print("ERROR: APK not found")
             else:
                 print(f"Skipping APK build for {project.name} project")
+
+    input("Log the time taken in github milestone and press Enter...")
 
     # Print all warnings at the end
     if warnings:
