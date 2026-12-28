@@ -2,19 +2,20 @@ import os
 import sys
 import subprocess
 import sys
-from packaging.version import Version
 from project_types import detect_project_type, discover_apps
 
 reltype = ""
 hostingsite = ""
 rootdir = ""
 
+
 def create_or_switch_branch(newversion, oldversion):
-    """Create a new branch """
+    """Create a new branch"""
     subprocess.check_output(["git", "checkout", oldversion])
     subprocess.check_output(["git", "pull"])
     subprocess.check_output(["git", "checkout", "-b", newversion, oldversion])
     print(f"Created and switched to new branch: {newversion}")
+
 
 def get_submodules(rootdir):
     """Return a list of submodule paths configured in .gitmodules."""
@@ -22,7 +23,14 @@ def get_submodules(rootdir):
     if not os.path.isfile(gitmodules):
         return []
     result = subprocess.run(
-        ["git", "config", "--file", gitmodules, "--get-regexp", r"^submodule\..*\.path$"],
+        [
+            "git",
+            "config",
+            "--file",
+            gitmodules,
+            "--get-regexp",
+            r"^submodule\..*\.path$",
+        ],
         cwd=rootdir,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -31,6 +39,7 @@ def get_submodules(rootdir):
     if result.returncode != 0 or not result.stdout.strip():
         return []
     return [line.split(None, 1)[1] for line in result.stdout.strip().splitlines()]
+
 
 def checkout_submodules(rootdir, branch_name):
     """Initialize all submodules and check out branch_name in each."""
@@ -41,80 +50,88 @@ def checkout_submodules(rootdir, branch_name):
     subprocess.check_call(["git", "submodule", "update", "--init"], cwd=rootdir)
     for rel_path in submodules:
         sub_path = os.path.join(rootdir, rel_path)
-        exists = subprocess.run(
-            ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
-            cwd=sub_path,
-        ).returncode == 0
+        exists = (
+            subprocess.run(
+                ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+                cwd=sub_path,
+            ).returncode
+            == 0
+        )
         if exists:
             subprocess.check_call(["git", "checkout", branch_name], cwd=sub_path)
         else:
             subprocess.check_call(["git", "checkout", "-b", branch_name], cwd=sub_path)
         print(f"  Submodule '{rel_path}' -> branch '{branch_name}'")
 
+
 def get_value_from_file(filepath, search_string):
     ret = ""
     curdir = os.getcwd()
     os.chdir(rootdir)
-    with open(filepath, 'r') as file:
+    with open(filepath, "r") as file:
         lines = file.readlines()
     for line in lines:
         if line.startswith("#"):
             continue
         if search_string in line:
-            if '=' in line:
-                _, value = line.split('=', 1)
+            if "=" in line:
+                _, value = line.split("=", 1)
                 ret = value.strip()
                 break
-            elif ':' in line:
-                key, value = line.split(':', 1)
+            elif ":" in line:
+                key, value = line.split(":", 1)
                 ret = value.strip()
                 break
     return ret
     os.chdir(curdir)
 
+
 def run_command(command):
-    result = subprocess.run(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    result = subprocess.run(
+        command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
     if result.returncode != 0:
         print(f"Command '{command}' failed with error:\n{result.stderr}")
         sys.exit(1)
     return result.stdout.strip()
 
+
 def replace_string_in_file(filepath, search_string, replacement_string):
     curdir = os.getcwd()
     os.chdir(rootdir)
-    with open(filepath, 'r') as file:
+    with open(filepath, "r") as file:
         lines = file.readlines()
-    with open(filepath, 'w') as file:
+    with open(filepath, "w") as file:
         for line in lines:
             if search_string in line:
                 file.write(replacement_string)
             else:
-                file.write(line)   
+                file.write(line)
     os.chdir(curdir)
+
 
 def set_value_in_file(filepath, search_string, value):
     curdir = os.getcwd()
     os.chdir(rootdir)
-    with open(filepath, 'r') as file:
+    with open(filepath, "r") as file:
         lines = file.readlines()
-    with open(filepath, 'w') as file:
+    with open(filepath, "w") as file:
         for line in lines:
             if search_string in line:
-                if '=' in line:
-                    key, _ = line.split('=', 1)
-                    file.write(f'{key}={value}\n')
-                elif ':' in line:
-                    key, _ = line.split(':', 1)
-                    file.write(f'{key}: {value}\n')
+                if "=" in line:
+                    key, _ = line.split("=", 1)
+                    file.write(f"{key}={value}\n")
+                elif ":" in line:
+                    key, _ = line.split(":", 1)
+                    file.write(f"{key}: {value}\n")
             else:
-                file.write(line)   
+                file.write(line)
     os.chdir(curdir)
-
 
 
 def main():
     global rootdir
-    rootdir = run_command('git rev-parse --show-toplevel')
+    rootdir = run_command("git rev-parse --show-toplevel")
 
     # Prompt for version type
     versionid = input("Enter version type (1. major, 2. minor, 3. bugfix): ")
@@ -179,7 +196,7 @@ def main():
             # No version found, start with 1.0.0
             major, minor, bugfix = "1", "0", "0"
         oldversion = "main"
-    
+
     newversion = f"{major}.{minor}.{bugfix}"
     app_name = os.path.basename(rootdir)
     branch_name = f"{app_name}_{newversion}"
@@ -193,10 +210,6 @@ def main():
     except subprocess.CalledProcessError:
         print("ERROR: Failed to create new branch")
         sys.exit(1)
-  
-    # set database path
-    # set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootGaruda", " \"TEST/GARUDA_01\";")
-    # set_value_in_file('vkhpackages/lib/common/const.dart', "dbrootSangeetSeva", " \"TEST/SANGEETSEVA_01\";")
 
     # Set the remote for the new branch and push
     try:
@@ -215,11 +228,18 @@ def main():
             if not sub_branch:
                 print(f"Skipping submodule '{rel_path}': detached HEAD")
                 continue
-            subprocess.check_output(["git", "push", "-u", "origin", sub_branch], cwd=sub_path)
+            subprocess.check_output(
+                ["git", "push", "-u", "origin", sub_branch], cwd=sub_path
+            )
             print(f"Remote set for submodule '{rel_path}' branch '{sub_branch}'")
         except subprocess.CalledProcessError:
             print(f"Failed to set remote for submodule '{rel_path}'")
-   
+
+    timetracker_path = os.path.join(rootdir, ".timetracker")
+    if os.path.isfile(timetracker_path):
+        os.remove(timetracker_path)
+        print("Deleted root .timetracker file")
+
     print("all operations completed")
     input("Log the Start Date, recompute timetracker and press Enter...")
 
