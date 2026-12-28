@@ -3,14 +3,59 @@ import sys
 import os
 import json
 import argparse
+import re
 import requests
-from project_types import detect_project_type
+from project_types import detect_project_type, get_handler
 
 reltype = ""
 rootdir = ""
-target = "both"  # Default: build both web and apk
+target = "none"  # Default: do not build web or apk
 verbose = False  # Default: detailed logging disabled
 warnings = []  # Collect warnings to display at the end
+SEMVER_PATTERN = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
+
+
+def detect_project_type_or_prompt(rootdir):
+    try:
+        return detect_project_type(rootdir)
+    except ValueError as error:
+        print(error)
+
+    while True:
+        project_type = input("Enter project type (flutter, react, python): ").strip()
+        try:
+            return get_handler(project_type)
+        except ValueError as error:
+            print(error)
+
+
+def get_version_or_prompt(project, rootdir, branch_name):
+    try:
+        version = project.get_version(rootdir)
+    except FileNotFoundError:
+        version = None
+
+    if version:
+        return version
+
+    branch_match = re.fullmatch(
+        r"[^/]+_(?P<version>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))",
+        branch_name,
+    )
+    if branch_match:
+        version = branch_match.group("version")
+        print(f"Detected version {version} from branch name '{branch_name}'")
+        return version
+
+    print(
+        f"Could not read a version from {project.version_file} "
+        f"or detect one from branch '{branch_name}'."
+    )
+    while True:
+        version = input("Enter version (MAJOR.MINOR.PATCH): ").strip()
+        if SEMVER_PATTERN.fullmatch(version):
+            return version
+        print("Invalid version. Enter a semantic version like 1.2.3.")
 
 
 def upload_to_gdrive(
@@ -141,7 +186,11 @@ def update_changelog(app, version):
     filtered_log_messages = []
     for log_message in log_messages:
         first_line = log_message.split("\n")[0]
-        if first_line.startswith("feature:") or first_line.startswith("feat:") or first_line.startswith("fix:"):
+        if (
+            first_line.startswith("feature:")
+            or first_line.startswith("feat:")
+            or first_line.startswith("fix:")
+        ):
             filtered_log_messages.append(log_message)
     log_messages = filtered_log_messages
     log_messages.reverse()
@@ -235,7 +284,7 @@ def set_parameters():
 
     # Parse command line arguments
     parser = argparse.ArgumentParser(
-        description="Build and release Flutter or React application",
+        description="Build and release Flutter, React, or Python project",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -243,6 +292,7 @@ Examples:
   python 02_release.py --type release --target web
   python 02_release.py --type release --target apk
   python 02_release.py --type test --target both
+  python 02_release.py --type test --target none
   python 02_release.py -t release -T web
   python 02_release.py --type release
   python 02_release.py --type release --verbose
@@ -258,9 +308,9 @@ Examples:
     parser.add_argument(
         "-T",
         "--target",
-        choices=["web", "apk", "both"],
-        default="both",
-        help="Build target: web, apk, or both (default: both)",
+        choices=["web", "apk", "both", "none"],
+        default="none",
+        help="Build target: web, apk, both, or none (default: none)",
     )
     parser.add_argument(
         "-v",
@@ -302,7 +352,6 @@ def get_value_from_file(filepath, search_string):
                 break
     os.chdir(curdir)
     return ret
-    
 
 
 def get_submodules(rootdir):
@@ -311,7 +360,14 @@ def get_submodules(rootdir):
     if not os.path.isfile(gitmodules):
         return []
     result = subprocess.run(
-        ["git", "config", "--file", gitmodules, "--get-regexp", r"^submodule\..*\.path$"],
+        [
+            "git",
+            "config",
+            "--file",
+            gitmodules,
+            "--get-regexp",
+            r"^submodule\..*\.path$",
+        ],
         cwd=rootdir,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -422,10 +478,7 @@ def create_sample_config(rootdir):
 
     def blank_json_leaves(value):
         if isinstance(value, dict):
-            return {
-                key: blank_json_leaves(child)
-                for key, child in value.items()
-            }
+            return {key: blank_json_leaves(child) for key, child in value.items()}
         if isinstance(value, list):
             return [blank_json_leaves(child) for child in value]
         return ""
@@ -484,19 +537,15 @@ def main():
 
     os.chdir(rootdir)
 
-    # get project type - flutter or react
-    project = detect_project_type(rootdir)
+    # Detect the project type from its project files.
+    project = detect_project_type_or_prompt(rootdir)
     app = "."
     print(f"Detected project type: {project.name}")
 
     # get the branch name
     branch_name = run_command("git rev-parse --abbrev-ref HEAD")
     branch_name = branch_name.lstrip()
-    version_file = os.path.join(app, project.version_file)
-    version = project.get_version(rootdir)
-    if not version:
-        print(f"ERROR: Could not read version from {version_file}")
-        sys.exit(1)
+    version = get_version_or_prompt(project, rootdir, branch_name)
 
     input("Log the time taken in github milestone and press Enter...")
 
@@ -544,6 +593,8 @@ def main():
             run_command("flutter build web")
         elif project.name == "react":
             run_command("npm run build")
+        else:
+            print(f"Skipping web build for {project.name} project")
 
     if reltype == "release":
         # merge feature branch into main (submodules first, then main repo)
@@ -566,7 +617,9 @@ def main():
         if target in ["apk", "both"]:
             if project.name == "flutter":
                 run_command("flutter build apk --release")
-                app_name = project.get_app_name(rootdir, app) or os.path.basename(rootdir)
+                app_name = project.get_app_name(rootdir, app) or os.path.basename(
+                    rootdir
+                )
                 cred_file = os.path.join(
                     rootdir, "config", f"{app_name}-gdrive-credentials.json"
                 )
@@ -581,8 +634,7 @@ def main():
                     print("ERROR: APK not found")
             else:
                 print(f"Skipping APK build for {project.name} project")
-        
-        
+
     # Print all warnings at the end
     if warnings:
         print("\n" + "=" * 70)
