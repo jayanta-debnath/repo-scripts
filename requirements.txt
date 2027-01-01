@@ -1,2 +1,4 @@
 packaging
 firebase-admin
+PyYAML
+tomli; python_version < "3.11"

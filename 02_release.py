@@ -5,7 +5,7 @@ import json
 import argparse
 import re
 import requests
-from project_types import detect_project_type, get_handler
+from project_types import HANDLERS, detect_project_type
 
 reltype = ""
 rootdir = ""
@@ -21,12 +21,20 @@ def detect_project_type_or_prompt(rootdir):
     except ValueError as error:
         print(error)
 
+    print("Select project type:")
+    for index, handler in enumerate(HANDLERS, start=1):
+        print(f"{index}. {handler.name}")
+
     while True:
-        project_type = input("Enter project type (flutter, react, python): ").strip()
+        selection = input("Enter project type number: ").strip()
         try:
-            return get_handler(project_type)
-        except ValueError as error:
-            print(error)
+            index = int(selection)
+        except ValueError:
+            index = 0
+
+        if 1 <= index <= len(HANDLERS):
+            return HANDLERS[index - 1]
+        print(f"Invalid selection. Enter a number from 1 to {len(HANDLERS)}.")
 
 
 def get_version_or_prompt(project, rootdir, branch_name):
@@ -461,9 +469,16 @@ def commit_and_push(cwd, commit_message):
 
 
 def create_sample_config(rootdir):
-    """Create a copy of the config folder with all key-value leaves blank."""
+    """Copy the config folder and blank values only in structured config files."""
+    import configparser
     import re
     import shutil
+    import yaml
+
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        import tomli as tomllib
 
     config_dir = os.path.join(rootdir, "config")
     sample_dir = os.path.join(rootdir, "config_sample")
@@ -503,11 +518,38 @@ def create_sample_config(rootdir):
 
             if suffix == ".json":
                 try:
-                    blanked = blank_json_leaves(json.loads(content))
-                    content = json.dumps(blanked, indent=2, ensure_ascii=False) + "\n"
+                    parsed = json.loads(content)
                 except json.JSONDecodeError:
-                    pass
+                    continue
+                if not isinstance(parsed, dict):
+                    continue
+                content = json.dumps(
+                    blank_json_leaves(parsed), indent=2, ensure_ascii=False
+                ) + "\n"
+            elif suffix in (".yaml", ".yml"):
+                try:
+                    parsed = yaml.safe_load(content)
+                except yaml.YAMLError:
+                    continue
+                if not isinstance(parsed, dict):
+                    continue
+            elif suffix == ".toml":
+                try:
+                    tomllib.loads(content)
+                except tomllib.TOMLDecodeError:
+                    continue
+            elif suffix == ".ini":
+                parser = configparser.ConfigParser(interpolation=None)
+                try:
+                    parser.read_string(content)
+                except configparser.Error:
+                    continue
+                if not any(parser.items(section) for section in parser.sections()):
+                    continue
             else:
+                continue
+
+            if suffix in (".yaml", ".yml", ".toml", ".ini"):
                 blanked_lines = []
                 for line in content.splitlines(keepends=True):
                     line_ending = "\n" if line.endswith("\n") else ""

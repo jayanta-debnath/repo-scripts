@@ -8,7 +8,8 @@ a semantic version suffix from a branch named `<app>_<semver>` or prompts for
 the version when the branch name does not provide one.
 
 `02_release.py` detects Python projects from `pyproject.toml`. If it cannot
-detect a project type, it prompts for Flutter, React, or Python. Its `-t` option
-continues to select the release operation (`release` or `test`); Python projects
-skip Flutter/React builds and APK deployment. Python package building/publishing
-is not performed by this script.
+detect a project type, it prompts the user to select Flutter, React, or Python
+by its number in a menu. Its `-t` option continues to select the release
+operation (`release` or `test`); Python projects skip Flutter/React builds and
+APK deployment. Python package building/publishing is not performed by this
+script.
