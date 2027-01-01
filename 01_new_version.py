@@ -162,7 +162,7 @@ def main():
         print("Invalid version type")
         sys.exit(1)
 
-    print(f"Get the current version from {project.version_file}")
+    print(f"Get the current version from project config")
     branch_from_version = False
     if len(sys.argv) > 1:
         oldversion = sys.argv[1]
@@ -174,7 +174,8 @@ def main():
             print(f"Failed to retrieve version from {project.version_file}")
             oldversion = None
     if oldversion == None:
-        oldversion = input("Enter new version: ")
+        print("Could not auto detect version information")
+        oldversion = input("Enter the old version to base on: ")
     if not is_semver(oldversion):
         print(
             "Invalid version format. Expected MAJOR.MINOR.PATCH (for example, 1.2.3)."
@@ -253,11 +254,14 @@ def main():
         except subprocess.CalledProcessError:
             print(f"Failed to set remote for submodule '{rel_path}'")
 
+<<<<<<< HEAD
     timetracker_path = os.path.join(rootdir, ".timetracker")
     if os.path.isfile(timetracker_path):
         os.remove(timetracker_path)
         print("Deleted root .timetracker file")
 
+=======
+>>>>>>> kcd-inventory_2.2.0
     print("all operations completed")
     input("Log the Start Date in Milestone, recompute timetracker and press Enter...")
 
